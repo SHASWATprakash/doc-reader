@@ -6,6 +6,11 @@ import {
 } from "@virallens/shared";
 import { HttpError } from "../errors.js";
 import type { RetrievedChunk } from "./rag.js";
+import {
+  openAiCompatibleEndpoint,
+  resolveClientBaseURL,
+  type OpenAiCompatibleClientOptions,
+} from "./openAiCompatibleClient.js";
 
 const OpenAiChatResponseSchema = z
   .object({
@@ -72,11 +77,17 @@ function abstention(): GroundedAnswer {
 }
 
 export class GroundedLlm implements GroundedAnswerGenerator {
-  constructor(
-    private readonly apiKey: string | undefined,
-    private readonly model: string,
-    private readonly fetcher: typeof fetch = fetch,
-  ) {}
+  private readonly apiKey: string | undefined;
+  private readonly model: string;
+  private readonly baseURL: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(options: OpenAiCompatibleClientOptions) {
+    this.apiKey = options.apiKey;
+    this.model = options.model;
+    this.baseURL = resolveClientBaseURL(options.baseURL);
+    this.fetcher = options.fetcher ?? fetch;
+  }
 
   async answer(question: string, context: RetrievedChunk[]): Promise<GroundedAnswer> {
     if (context.length === 0) return abstention();
@@ -110,14 +121,17 @@ export class GroundedLlm implements GroundedAnswerGenerator {
       ],
     };
 
-    const response = await this.fetcher("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${this.apiKey}`,
-        "content-type": "application/json",
+    const response = await this.fetcher(
+      openAiCompatibleEndpoint(this.baseURL, "chat/completions"),
+      {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${this.apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(requestBody),
       },
-      body: JSON.stringify(requestBody),
-    });
+    );
     if (!response.ok) {
       throw new HttpError(
         response.status === 401 || response.status === 403 ? 503 : 502,

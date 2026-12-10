@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AI_GATEWAY_DEFAULT_BASE_URL } from "./aiProvider.js";
 
 const EnvironmentSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -9,6 +10,14 @@ const EnvironmentSchema = z.object({
   OPENAI_API_KEY: z.preprocess(
     (value) => (value === "" ? undefined : value),
     z.string().min(1).optional(),
+  ),
+  AI_GATEWAY_API_KEY: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().min(1).optional(),
+  ),
+  AI_GATEWAY_BASE_URL: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.string().url().default(AI_GATEWAY_DEFAULT_BASE_URL),
   ),
   EMBEDDING_MODEL: z.string().min(1).default("text-embedding-3-small"),
   CHAT_MODEL: z.string().min(1).default("gpt-4o-mini"),

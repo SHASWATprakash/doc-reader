@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { HttpError } from "../errors.js";
+import {
+  openAiCompatibleEndpoint,
+  resolveClientBaseURL,
+  type OpenAiCompatibleClientOptions,
+} from "./openAiCompatibleClient.js";
 
 const EMBEDDING_DIMENSIONS = 1_536;
 const EMBEDDING_BATCH_SIZE = 64;
-
 const EmbeddingResponseSchema = z
   .object({
     data: z.array(
@@ -22,10 +26,17 @@ export interface EmbeddingGenerator {
 }
 
 export class OpenAiEmbeddingClient implements EmbeddingGenerator {
-  constructor(
-    private readonly apiKey: string | undefined,
-    private readonly model: string,
-  ) {}
+  private readonly apiKey: string | undefined;
+  private readonly model: string;
+  private readonly baseURL: string;
+  private readonly fetcher: typeof fetch;
+
+  constructor(options: OpenAiCompatibleClientOptions) {
+    this.apiKey = options.apiKey;
+    this.model = options.model;
+    this.baseURL = resolveClientBaseURL(options.baseURL);
+    this.fetcher = options.fetcher ?? fetch;
+  }
 
   async generate(texts: string[]): Promise<number[][]> {
     if (texts.length === 0) return [];
@@ -36,18 +47,21 @@ export class OpenAiEmbeddingClient implements EmbeddingGenerator {
     const embeddings: number[][] = [];
     for (let offset = 0; offset < texts.length; offset += EMBEDDING_BATCH_SIZE) {
       const batch = texts.slice(offset, offset + EMBEDDING_BATCH_SIZE);
-      const response = await fetch("https://api.openai.com/v1/embeddings", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${this.apiKey}`,
-          "content-type": "application/json",
+      const response = await this.fetcher(
+        openAiCompatibleEndpoint(this.baseURL, "embeddings"),
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${this.apiKey}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({
+            input: batch,
+            model: this.model,
+            encoding_format: "float",
+          }),
         },
-        body: JSON.stringify({
-          input: batch,
-          model: this.model,
-          encoding_format: "float",
-        }),
-      });
+      );
       if (!response.ok) {
         throw new HttpError(
           response.status === 401 || response.status === 403 ? 503 : 502,

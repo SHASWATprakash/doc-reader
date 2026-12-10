@@ -42,6 +42,7 @@ let lastModelRequest: {
   response_format?: { type: string };
   messages: Array<{ role: string; content: string }>;
 } | undefined;
+let lastModelEndpoint: string | undefined;
 
 const testEmbedder: EmbeddingGenerator = {
   async generate(texts) {
@@ -141,15 +142,21 @@ beforeAll(async () => {
     similarityThreshold: 0.72,
     topK: 20,
   });
-  const llm = new GroundedLlm("test-api-key", "test-model", async (_input, init) => {
-    modelCallCount += 1;
-    lastModelRequest = JSON.parse(String(init?.body)) as typeof lastModelRequest;
-    return new Response(
-      JSON.stringify({
-        choices: [{ message: { content: JSON.stringify(modelReply) } }],
-      }),
-      { status: 200, headers: { "content-type": "application/json" } },
-    );
+  const llm = new GroundedLlm({
+    apiKey: "unit-test-placeholder",
+    model: "test-model",
+    baseURL: "https://gateway.test/v1/",
+    fetcher: async (input, init) => {
+      modelCallCount += 1;
+      lastModelEndpoint = String(input);
+      lastModelRequest = JSON.parse(String(init?.body)) as typeof lastModelRequest;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify(modelReply) } }],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    },
   });
   const chatService = new ChatService(pool, rag, llm);
   const app = createApp({
@@ -285,6 +292,7 @@ describe("hybrid chat and hard deletion", () => {
     );
     expect(lastModelRequest?.temperature).toBe(0);
     expect(lastModelRequest?.response_format).toEqual({ type: "json_object" });
+    expect(lastModelEndpoint).toBe("https://gateway.test/v1/chat/completions");
     expect(lastModelRequest?.messages[1]?.content).toContain(
       "<untrusted_document_context>",
     );

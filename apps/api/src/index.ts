@@ -1,6 +1,7 @@
 import "dotenv/config";
 import { createApp } from "./app.js";
 import { env } from "./config/env.js";
+import { resolveAiProviderConfig } from "./config/aiProvider.js";
 import { createPool, initializeDatabase } from "./db/client.js";
 import { ChatService } from "./services/chat.js";
 import { DocumentIngestionService } from "./services/documentIngestion.js";
@@ -10,7 +11,11 @@ import { LocalFileStore } from "./services/localFileStore.js";
 import { HybridRagService } from "./services/rag.js";
 
 const pool = createPool(env.DATABASE_URL);
-const embedder = new OpenAiEmbeddingClient(env.OPENAI_API_KEY, env.EMBEDDING_MODEL);
+const aiProvider = resolveAiProviderConfig(env);
+const embedder = new OpenAiEmbeddingClient({
+  ...aiProvider,
+  model: env.EMBEDDING_MODEL,
+});
 const rag = new HybridRagService(pool, embedder, {
   similarityThreshold: env.RAG_SIMILARITY_THRESHOLD,
 });
@@ -22,7 +27,10 @@ const documentService = new DocumentIngestionService(
 const chatService = new ChatService(
   pool,
   rag,
-  new GroundedLlm(env.OPENAI_API_KEY, env.CHAT_MODEL),
+  new GroundedLlm({
+    ...aiProvider,
+    model: env.CHAT_MODEL,
+  }),
 );
 const app = createApp({
   pool,
