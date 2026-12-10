@@ -2,6 +2,7 @@ import path from "node:path";
 import multer from "multer";
 import { Router, type Request, type Response } from "express";
 import type { Pool } from "pg";
+import { z } from "zod";
 import { UploadDocumentRequestSchema } from "@virallens/shared";
 import { createAuthMiddleware } from "../middleware/auth.js";
 import { HttpError } from "../errors.js";
@@ -141,6 +142,19 @@ export function createDocumentsRouter(options: DocumentRouterOptions): Router {
     }
     const documents = await options.documentService.list(userId);
     return response.status(200).json(documents);
+  });
+
+  router.delete("/:id", authenticate, async (request: Request, response: Response) => {
+    const userId = request.user?.id;
+    if (userId === undefined) {
+      return response.status(401).json({ error: "Authentication required." });
+    }
+    const parsedId = z.string().uuid().safeParse(request.params.id);
+    if (!parsedId.success) {
+      return response.status(400).json({ error: "Invalid document ID." });
+    }
+    await options.documentService.delete(userId, parsedId.data);
+    return response.status(204).end();
   });
 
   return router;

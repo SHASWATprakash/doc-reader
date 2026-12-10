@@ -89,11 +89,13 @@ export class DocumentIngestionService {
   ) {}
 
   async list(userId: string): Promise<Document[]> {
+    await this.retryPendingFileDeletions(userId);
     const result = await this.queryDocuments(userId);
     return DocumentListSchema.parse(result);
   }
 
   async upload(input: IngestionInput): Promise<Document> {
+    await this.retryPendingFileDeletions(input.userId);
     if (input.request.documentId !== undefined) {
       const target = await this.pool.query(
         `SELECT 1
@@ -156,6 +158,130 @@ export class DocumentIngestionService {
       throw new Error("Committed document could not be found.");
     }
     return document;
+  }
+
+  async delete(userId: string, documentId: string): Promise<void> {
+    await this.retryPendingFileDeletions(userId);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const document = await client.query(
+        `SELECT 1
+         FROM documents
+         WHERE user_id = $1 AND document_id = $2
+         FOR UPDATE`,
+        [userId, documentId],
+      );
+      if (document.rowCount !== 1) {
+        throw new HttpError(404, "Document not found.");
+      }
+
+      const versions = await client.query<{ storage_key: string }>(
+        `SELECT storage_key
+         FROM document_versions
+         WHERE user_id = $1 AND document_id = $2
+         ORDER BY version_number
+         FOR UPDATE`,
+        [userId, documentId],
+      );
+      for (const version of versions.rows) {
+        await client.query(
+          `INSERT INTO document_file_deletion_jobs (
+             user_id, job_id, document_id, storage_key
+           )
+           VALUES ($1, $2, $3, $4)`,
+          [userId, randomUUID(), documentId, version.storage_key],
+        );
+      }
+
+      await client.query(
+        `DELETE FROM chunks
+         WHERE user_id = $1 AND document_id = $2`,
+        [userId, documentId],
+      );
+      await client.query(
+        `DELETE FROM document_versions
+         WHERE user_id = $1 AND document_id = $2`,
+        [userId, documentId],
+      );
+      await client.query(
+        `DELETE FROM documents
+         WHERE user_id = $1 AND document_id = $2`,
+        [userId, documentId],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    await this.retryPendingFileDeletions(userId, documentId);
+    const remaining = await this.pool.query(
+      `SELECT 1
+       FROM documents
+       WHERE user_id = $1 AND document_id = $2
+       UNION ALL
+       SELECT 1
+       FROM document_versions
+       WHERE user_id = $1 AND document_id = $2
+       UNION ALL
+       SELECT 1
+       FROM chunks
+       WHERE user_id = $1 AND document_id = $2
+       UNION ALL
+       SELECT 1
+       FROM document_file_deletion_jobs
+       WHERE user_id = $1 AND document_id = $2
+       LIMIT 1`,
+      [userId, documentId],
+    );
+    if (remaining.rowCount !== 0) {
+      throw new HttpError(500, "Document deletion is incomplete; retry the operation.");
+    }
+  }
+
+  private async retryPendingFileDeletions(
+    userId: string,
+    documentId?: string,
+  ): Promise<void> {
+    const documentFilter =
+      documentId === undefined ? "" : "AND document_id = $2";
+    const parameters = documentId === undefined ? [userId] : [userId, documentId];
+    const pending = await this.pool.query<{
+      job_id: string;
+      storage_key: string;
+    }>(
+      `SELECT job_id, storage_key
+       FROM document_file_deletion_jobs
+       WHERE user_id = $1
+         ${documentFilter}
+       ORDER BY created_at, job_id`,
+      parameters,
+    );
+
+    for (const job of pending.rows) {
+      try {
+        await this.fileStore.remove(job.storage_key);
+        if (await this.fileStore.exists(job.storage_key)) {
+          throw new Error("Deleted document file is still present.");
+        }
+      } catch (error) {
+        console.error("Document file cleanup failed", {
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
+        throw new HttpError(
+          500,
+          "Document file cleanup is pending; retry after storage is available.",
+        );
+      }
+      await this.pool.query(
+        `DELETE FROM document_file_deletion_jobs
+         WHERE user_id = $1 AND job_id = $2`,
+        [userId, job.job_id],
+      );
+    }
   }
 
   private async persistVersion(input: {

@@ -1,4 +1,5 @@
-import { lstat, mkdir, unlink, writeFile } from "node:fs/promises";
+import { access, lstat, mkdir, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
 import path from "node:path";
 
 export type SupportedExtension = "pdf" | "txt" | "md";
@@ -34,12 +35,34 @@ export class LocalFileStore {
   async remove(storageKey: string): Promise<void> {
     const targetPath = this.resolveStorageKey(storageKey);
     try {
+      await this.assertRegularParent(path.dirname(targetPath));
       await unlink(targetPath);
     } catch (error) {
       if (isNodeError(error) && error.code === "ENOENT") {
         return;
       }
       throw error;
+    }
+  }
+
+  async exists(storageKey: string): Promise<boolean> {
+    const targetPath = this.resolveStorageKey(storageKey);
+    try {
+      await this.assertRegularParent(path.dirname(targetPath));
+      await access(targetPath, constants.F_OK);
+      return true;
+    } catch (error) {
+      if (isNodeError(error) && error.code === "ENOENT") {
+        return false;
+      }
+      throw error;
+    }
+  }
+
+  private async assertRegularParent(directoryPath: string): Promise<void> {
+    const directoryInfo = await lstat(directoryPath);
+    if (!directoryInfo.isDirectory() || directoryInfo.isSymbolicLink()) {
+      throw new Error("Generated upload directory is not a regular directory.");
     }
   }
 

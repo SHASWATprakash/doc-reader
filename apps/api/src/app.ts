@@ -9,8 +9,10 @@ import multer from "multer";
 import type { Pool } from "pg";
 import { HttpError } from "./errors.js";
 import type { DocumentIngestionService } from "./services/documentIngestion.js";
+import type { ChatService } from "./services/chat.js";
 import { createAuthRouter } from "./routes/auth.routes.js";
 import { createDocumentsRouter } from "./routes/docs.routes.js";
+import { createChatRouter } from "./routes/chat.routes.js";
 
 export interface AppOptions {
   pool: Pool;
@@ -18,6 +20,7 @@ export interface AppOptions {
   webOrigin: string;
   nodeEnv: string;
   documentService?: DocumentIngestionService;
+  chatService?: ChatService;
 }
 
 export function createApp(options: AppOptions): Express {
@@ -28,7 +31,7 @@ export function createApp(options: AppOptions): Express {
     cors({
       origin: options.webOrigin,
       credentials: true,
-      methods: ["GET", "POST", "OPTIONS"],
+      methods: ["GET", "POST", "DELETE", "OPTIONS"],
     }),
   );
   app.use(express.json({ limit: "32kb" }));
@@ -61,6 +64,16 @@ export function createApp(options: AppOptions): Express {
         pool: options.pool,
         jwtSecret: options.jwtSecret,
         documentService: options.documentService,
+      }),
+    );
+  }
+  if (options.chatService !== undefined) {
+    app.use(
+      "/chat",
+      createChatRouter({
+        pool: options.pool,
+        jwtSecret: options.jwtSecret,
+        chatService: options.chatService,
       }),
     );
   }

@@ -11,6 +11,8 @@ const EnvironmentSchema = z.object({
     z.string().min(1).optional(),
   ),
   EMBEDDING_MODEL: z.string().min(1).default("text-embedding-3-small"),
+  CHAT_MODEL: z.string().min(1).default("gpt-4o-mini"),
+  RAG_SIMILARITY_THRESHOLD: z.coerce.number().gt(0).lt(1).default(0.72),
   UPLOAD_DIR: z.string().min(1).default("./uploads"),
 });
 
