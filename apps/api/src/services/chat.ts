@@ -47,6 +47,7 @@ function answerCacheKey(
     context.map((chunk) => [
       chunk.chunkId,
       chunk.documentId,
+      chunk.versionId,
       chunk.documentTitle,
       chunk.version,
       chunk.pageNumber,
@@ -54,6 +55,12 @@ function answerCacheKey(
     ]),
   ]);
   return createHash("sha256").update(source).digest("hex");
+}
+
+function diagnosticLog(event: string, details: Record<string, unknown>): void {
+  console.info(
+    `[virallens-diagnostic] ${JSON.stringify({ service: "chat", event, ...details })}`,
+  );
 }
 
 function messageFromRow(row: MessageRow) {
@@ -96,16 +103,60 @@ export class ChatService {
       }
     }
 
-    const context = await this.retriever.retrieve(userId, request.question);
+    const diagnosticId = randomUUID();
+    const questionHash = createHash("sha256")
+      .update(request.question)
+      .digest("hex")
+      .slice(0, 16);
+    const context = await this.retriever.retrieve(
+      userId,
+      request.question,
+      diagnosticId,
+    );
     const key = answerCacheKey(userId, request.question, context);
     let pendingAnswer = this.answerCache.get(key);
+    const cacheHit = pendingAnswer !== undefined;
+    const sourceVersions = [
+      ...new Map(
+        context.map((chunk) => [
+          `${chunk.documentId}:${chunk.versionId}`,
+          {
+            documentId: chunk.documentId,
+            versionId: chunk.versionId,
+            version: chunk.version,
+          },
+        ]),
+      ).values(),
+    ];
+    diagnosticLog("answer_cache", {
+      diagnosticId,
+      tenantId: userId,
+      questionLength: request.question.length,
+      questionHash,
+      cacheKeyHash: key.slice(0, 16),
+      cache: cacheHit ? "hit" : "miss",
+      contextChunkCount: context.length,
+      sourceVersions,
+    });
     if (pendingAnswer === undefined) {
-      pendingAnswer = this.answerGenerator.answer(request.question, context);
+      pendingAnswer = this.answerGenerator.answer(
+        request.question,
+        context,
+        diagnosticId,
+      );
       this.answerCache.set(key, pendingAnswer);
       try {
-        await pendingAnswer;
+        const generatedAnswer = await pendingAnswer;
+        if (!generatedAnswer.grounded) {
+          this.answerCache.delete(key);
+        }
       } catch (error) {
         this.answerCache.delete(key);
+        diagnosticLog("answer_generation_failed", {
+          diagnosticId,
+          tenantId: userId,
+          errorName: error instanceof Error ? error.name : "UnknownError",
+        });
         throw error;
       }
       while (this.answerCache.size > MAX_CACHED_ANSWERS) {
@@ -118,6 +169,19 @@ export class ChatService {
       this.answerCache.set(key, pendingAnswer);
     }
     const answer = await pendingAnswer;
+    diagnosticLog("answer_decision", {
+      diagnosticId,
+      tenantId: userId,
+      grounded: answer.grounded,
+      abstained: !answer.grounded,
+      citationCount: answer.citations.length,
+      reason:
+        answer.grounded
+          ? null
+          : context.length === 0
+            ? "no_qualifying_chunks"
+            : "answer_generator_abstained_or_rejected_citations",
+    });
     const sessionId = request.sessionId ?? randomUUID();
     await this.persistTurn(userId, sessionId, request.question, answer);
 

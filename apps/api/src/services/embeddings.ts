@@ -23,19 +23,22 @@ const EmbeddingResponseSchema = z
   .passthrough();
 
 export interface EmbeddingGenerator {
+  readonly modelName?: string;
+  readonly dimensions?: number;
   generate(texts: string[]): Promise<number[][]>;
 }
 
 export class OpenAiEmbeddingClient implements EmbeddingGenerator {
   private readonly apiKey: string | undefined;
-  private readonly model: string;
+  readonly modelName: string;
+  readonly dimensions = EMBEDDING_DIMENSIONS;
   private readonly baseURL: string;
   private readonly authentication: "bearer" | "none";
   private readonly fetcher: typeof fetch;
 
   constructor(options: OpenAiCompatibleClientOptions) {
     this.apiKey = options.apiKey;
-    this.model = options.model;
+    this.modelName = options.model;
     this.baseURL = resolveClientBaseURL(options.baseURL);
     this.authentication = options.authentication;
     this.fetcher = options.fetcher ?? fetch;
@@ -57,7 +60,7 @@ export class OpenAiEmbeddingClient implements EmbeddingGenerator {
           headers: providerRequestHeaders(this.apiKey, this.authentication),
           body: JSON.stringify({
             input: batch,
-            model: this.model,
+            model: this.modelName,
             encoding_format: "float",
           }),
         },
