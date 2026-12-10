@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {
@@ -34,6 +34,28 @@ interface MessageRow {
   created_at: Date;
 }
 
+const MAX_CACHED_ANSWERS = 128;
+
+function answerCacheKey(
+  userId: string,
+  question: string,
+  context: Awaited<ReturnType<ChunkRetriever["retrieve"]>>,
+): string {
+  const source = JSON.stringify([
+    userId,
+    question,
+    context.map((chunk) => [
+      chunk.chunkId,
+      chunk.documentId,
+      chunk.documentTitle,
+      chunk.version,
+      chunk.pageNumber,
+      chunk.content,
+    ]),
+  ]);
+  return createHash("sha256").update(source).digest("hex");
+}
+
 function messageFromRow(row: MessageRow) {
   const parsedCitations = z.array(CitationSchema).safeParse(row.citations);
   if (!parsedCitations.success) {
@@ -50,6 +72,11 @@ function messageFromRow(row: MessageRow) {
 }
 
 export class ChatService {
+  private readonly answerCache = new Map<
+    string,
+    ReturnType<GroundedAnswerGenerator["answer"]>
+  >();
+
   constructor(
     private readonly pool: Pool,
     private readonly retriever: ChunkRetriever,
@@ -70,7 +97,27 @@ export class ChatService {
     }
 
     const context = await this.retriever.retrieve(userId, request.question);
-    const answer = await this.answerGenerator.answer(request.question, context);
+    const key = answerCacheKey(userId, request.question, context);
+    let pendingAnswer = this.answerCache.get(key);
+    if (pendingAnswer === undefined) {
+      pendingAnswer = this.answerGenerator.answer(request.question, context);
+      this.answerCache.set(key, pendingAnswer);
+      try {
+        await pendingAnswer;
+      } catch (error) {
+        this.answerCache.delete(key);
+        throw error;
+      }
+      while (this.answerCache.size > MAX_CACHED_ANSWERS) {
+        const oldestKey = this.answerCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.answerCache.delete(oldestKey);
+      }
+    } else {
+      this.answerCache.delete(key);
+      this.answerCache.set(key, pendingAnswer);
+    }
+    const answer = await pendingAnswer;
     const sessionId = request.sessionId ?? randomUUID();
     await this.persistTurn(userId, sessionId, request.question, answer);
 

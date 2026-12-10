@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ABSTENTION_ANSWER,
+  GroundedAnswerJsonSchema,
   GroundedAnswerSchema,
   type GroundedAnswer,
 } from "@virallens/shared";
@@ -8,6 +9,7 @@ import { HttpError } from "../errors.js";
 import type { RetrievedChunk } from "./rag.js";
 import {
   openAiCompatibleEndpoint,
+  providerRequestHeaders,
   resolveClientBaseURL,
   type OpenAiCompatibleClientOptions,
 } from "./openAiCompatibleClient.js";
@@ -36,7 +38,15 @@ interface ChatCompletionMessage {
 interface ChatCompletionRequest {
   model: string;
   temperature: 0;
-  response_format: { type: "json_object" };
+  seed: 0;
+  response_format: {
+    type: "json_schema";
+    json_schema: {
+      name: "grounded_answer";
+      strict: true;
+      schema: typeof GroundedAnswerJsonSchema;
+    };
+  };
   messages: ChatCompletionMessage[];
 }
 
@@ -80,25 +90,35 @@ export class GroundedLlm implements GroundedAnswerGenerator {
   private readonly apiKey: string | undefined;
   private readonly model: string;
   private readonly baseURL: string;
+  private readonly authentication: "bearer" | "none";
   private readonly fetcher: typeof fetch;
 
   constructor(options: OpenAiCompatibleClientOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.baseURL = resolveClientBaseURL(options.baseURL);
+    this.authentication = options.authentication;
     this.fetcher = options.fetcher ?? fetch;
   }
 
   async answer(question: string, context: RetrievedChunk[]): Promise<GroundedAnswer> {
     if (context.length === 0) return abstention();
-    if (this.apiKey === undefined) {
+    if (this.authentication === "bearer" && this.apiKey === undefined) {
       throw new HttpError(503, "Grounded chat is not configured.");
     }
 
     const requestBody: ChatCompletionRequest = {
       model: this.model,
       temperature: 0,
-      response_format: { type: "json_object" },
+      seed: 0,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "grounded_answer",
+          strict: true,
+          schema: GroundedAnswerJsonSchema,
+        },
+      },
       messages: [
         {
           role: "system",
@@ -110,7 +130,15 @@ export class GroundedLlm implements GroundedAnswerGenerator {
             `exactly this JSON object: {"answer":"${ABSTENTION_ANSWER}","grounded":false,"citations":[]}. ` +
             "Otherwise return a concise answer, grounded=true, and one or more citations. " +
             "Each citation must identify the exact source document, version, page (or null), and " +
-            "a verbatim quote from that source. Return only a JSON object with answer, grounded, and citations.",
+            "a verbatim quote from that source. Use exactly these case-sensitive JSON keys: " +
+            "answer, grounded, citations, documentId, documentTitle, version, pageNumber, and quote. " +
+            "Never use snake_case or alternate field names. Each citation must have this exact shape: " +
+            "documentId (string), documentTitle (string), version (integer), " +
+            "pageNumber (integer or null), and quote (string). Copy the actual ID, title, version, " +
+            "and page from the matching retrieved document; do not copy example values. Return no " +
+            "additional keys. For quote, copy a short, continuous, exact substring character-for-character " +
+            "from one supplied chunk. Do not paraphrase, join separate lines, add ellipses, or change " +
+            "punctuation or spacing. Return only a JSON object with answer, grounded, and citations.",
         },
         {
           role: "user",
@@ -125,10 +153,7 @@ export class GroundedLlm implements GroundedAnswerGenerator {
       openAiCompatibleEndpoint(this.baseURL, "chat/completions"),
       {
         method: "POST",
-        headers: {
-          authorization: `Bearer ${this.apiKey}`,
-          "content-type": "application/json",
-        },
+        headers: providerRequestHeaders(this.apiKey, this.authentication),
         body: JSON.stringify(requestBody),
       },
     );

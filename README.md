@@ -6,8 +6,8 @@ verbatim citations back to the source document, version, and page.
 
 ## Run locally
 
-Requirements: Docker with Compose and an OpenAI API key for document ingestion
-and chat.
+Requirements: Docker with Compose and Ollama. Ollama runs locally and requires
+no external API keys.
 
 1. Copy the safe local defaults:
 
@@ -15,9 +15,22 @@ and chat.
    cp .env.example .env
    ```
 
-2. Set `OPENAI_API_KEY` in `.env`. Replace the local-only `JWT_SECRET` and
-   database password before exposing the services beyond a developer machine.
-3. Start the entire stack:
+2. Install and start Ollama, then pull the local models:
+
+   ```sh
+   brew install ollama
+   brew services start ollama
+   ollama pull nomic-embed-text
+   ollama pull qwen3:1.7b
+   ```
+
+   The defaults use `nomic-embed-text` for 768-dimensional embeddings and
+   `qwen3:1.7b` for grounded chat. Docker Desktop reaches the host service via
+   `http://host.docker.internal:11434/v1`. For an API running directly on the
+   host, set `OLLAMA_BASE_URL=http://localhost:11434/v1`.
+3. Replace the local-only `JWT_SECRET` and database password before exposing
+   the services beyond a developer machine.
+4. Start the entire stack:
 
    ```sh
    docker compose up --build
@@ -37,10 +50,10 @@ containers with `docker compose down`; persisted database data and uploads are
 kept in named volumes. `docker compose down -v` also removes those volumes and
 their data.
 
-With `OPENAI_API_KEY` blank, the app can start and account flows work, but
-embedding, ingestion, and answering requests return a configuration error until
-the key is provided. Never commit `.env` or real credentials. `.env.example`
-contains local placeholders only.
+Ollama is the default provider and sends no `Authorization` header. To use
+OpenAI or Vercel AI Gateway instead, set `AI_PROVIDER=openai-compatible` and
+configure the appropriate API key and model names. Never commit `.env` or real
+credentials. `.env.example` contains local defaults and blank key placeholders.
 
 ## Architecture
 
@@ -50,7 +63,7 @@ Browser
         └── Express API + TypeScript + Zod (apps/api)
               ├── PostgreSQL + pgvector
               ├── Local generated-path upload storage
-              └── OpenAI embeddings and chat completions
+              └── Local Ollama embeddings and chat completions
 Shared runtime contracts and response schemas (packages/shared)
 ```
 
@@ -74,6 +87,9 @@ Shared runtime contracts and response schemas (packages/shared)
   separately and combined using Reciprocal Rank Fusion (RRF). Tenant filters
   are applied to both ranked lists. A strict cosine-similarity threshold
   excludes weak matches.
+- **Local AI models:** Ollama serves embeddings and chat on the host. The API
+  container uses the OpenAI-compatible Ollama endpoint without an API key.
+  PostgreSQL stores 768-dimensional vectors to match `nomic-embed-text`.
 - **Answering and citations:** The API sends retrieved chunks inside
   `<untrusted_document_context>` tags and instructs the model to treat them as
   untrusted data, ignoring embedded instructions. Chat uses temperature 0 and

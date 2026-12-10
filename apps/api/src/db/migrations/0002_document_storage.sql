@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS chunks (
   page_number integer CHECK (page_number IS NULL OR page_number > 0),
   section_title text,
   content text NOT NULL CHECK (length(content) > 0),
-  embedding vector(1536) NOT NULL,
+  embedding vector(768) NOT NULL,
   search_vector tsvector GENERATED ALWAYS AS
     (to_tsvector('english', coalesce(content, ''))) STORED,
   created_at timestamptz NOT NULL DEFAULT now(),

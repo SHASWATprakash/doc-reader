@@ -1,0 +1,68 @@
+{
+  "projectType": "framework",
+  "assertions": [
+    {
+      "name": "tests-pass",
+      "kind": "process",
+      "command": "npm",
+      "args": ["test"],
+      "verificationMethod": "test-results",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "typecheck",
+      "kind": "process",
+      "command": "npm",
+      "args": ["run", "typecheck"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 300
+    },
+    {
+      "name": "build",
+      "kind": "process",
+      "command": "npm",
+      "args": ["run", "build"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 600
+    },
+    {
+      "name": "compose-config",
+      "kind": "process",
+      "command": "docker",
+      "args": ["compose", "config", "--quiet"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 60
+    },
+    {
+      "name": "api-health",
+      "kind": "process",
+      "command": "curl",
+      "args": ["--fail", "--silent", "--show-error", "--output", "/dev/null", "http://localhost:3002/health"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 20
+    },
+    {
+      "name": "login-route",
+      "kind": "process",
+      "command": "curl",
+      "args": ["--fail", "--silent", "--show-error", "--output", "/dev/null", "http://localhost:3000/login"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 20
+    },
+    {
+      "name": "signup-route",
+      "kind": "process",
+      "command": "curl",
+      "args": ["--fail", "--silent", "--show-error", "--output", "/dev/null", "http://localhost:3000/signup"],
+      "verificationMethod": "exit-code",
+      "expected": "0",
+      "timeoutSeconds": 20
+    }
+  ]
+}

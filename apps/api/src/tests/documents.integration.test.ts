@@ -28,7 +28,7 @@ const users = [
 const createdUserIds = users.map((user) => user.id);
 const testEmbedder: EmbeddingGenerator = {
   async generate(texts) {
-    return texts.map(() => [0.1, ...Array<number>(1535).fill(0)]);
+    return texts.map(() => [0.1, ...Array<number>(767).fill(0)]);
   },
 };
 
@@ -169,7 +169,7 @@ describe("document ingestion and versioning", () => {
           chunk.content.includes("| --- | --- | --- |"),
       ),
     ).toBe(true);
-    expect(result.rows.every((chunk) => chunk.embedding_dimensions === 1_536)).toBe(
+    expect(result.rows.every((chunk) => chunk.embedding_dimensions === 768)).toBe(
       true,
     );
     expect(result.rows.some((chunk) => chunk.text_match)).toBe(true);

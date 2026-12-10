@@ -26,11 +26,13 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-virallens}:${POSTGRES_PASSWORD:-virallens_local_only}@db:5432/${POSTGRES_DB:-virallens}
       JWT_SECRET: ${JWT_SECRET:-local-development-jwt-secret-change-me-before-deployment}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3000}
+      AI_PROVIDER: ${AI_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       AI_GATEWAY_API_KEY: ${AI_GATEWAY_API_KEY:-}
       AI_GATEWAY_BASE_URL: ${AI_GATEWAY_BASE_URL:-https://ai-gateway.vercel.sh/v1}
-      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
-      CHAT_MODEL: ${CHAT_MODEL:-gpt-4o-mini}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-nomic-embed-text}
+      CHAT_MODEL: ${CHAT_MODEL:-qwen3:1.7b}
       RAG_SIMILARITY_THRESHOLD: ${RAG_SIMILARITY_THRESHOLD:-0.72}
       UPLOAD_DIR: /data/uploads
     volumes:

@@ -13,14 +13,20 @@ export const CitationSchema = z
   })
   .strict();
 
-export const GroundedAnswerSchema = z
+const GroundedAnswerShapeSchema = z
   .object({
     answer: z.string().min(1),
     grounded: z.boolean(),
     citations: z.array(CitationSchema),
   })
-  .strict()
-  .superRefine(validateGroundedAnswer);
+  .strict();
+
+export const GroundedAnswerJsonSchema = z.toJSONSchema(
+  GroundedAnswerShapeSchema,
+);
+
+export const GroundedAnswerSchema =
+  GroundedAnswerShapeSchema.superRefine(validateGroundedAnswer);
 
 function validateGroundedAnswer(
   value: { answer: string; grounded: boolean; citations: Citation[] },

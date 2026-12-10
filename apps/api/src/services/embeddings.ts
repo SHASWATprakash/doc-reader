@@ -2,11 +2,12 @@ import { z } from "zod";
 import { HttpError } from "../errors.js";
 import {
   openAiCompatibleEndpoint,
+  providerRequestHeaders,
   resolveClientBaseURL,
   type OpenAiCompatibleClientOptions,
 } from "./openAiCompatibleClient.js";
 
-const EMBEDDING_DIMENSIONS = 1_536;
+export const EMBEDDING_DIMENSIONS = 768;
 const EMBEDDING_BATCH_SIZE = 64;
 const EmbeddingResponseSchema = z
   .object({
@@ -16,7 +17,7 @@ const EmbeddingResponseSchema = z
           index: z.number().int().nonnegative(),
           embedding: z.array(z.number().finite()),
         })
-        .strict(),
+        .passthrough(),
     ),
   })
   .passthrough();
@@ -29,18 +30,20 @@ export class OpenAiEmbeddingClient implements EmbeddingGenerator {
   private readonly apiKey: string | undefined;
   private readonly model: string;
   private readonly baseURL: string;
+  private readonly authentication: "bearer" | "none";
   private readonly fetcher: typeof fetch;
 
   constructor(options: OpenAiCompatibleClientOptions) {
     this.apiKey = options.apiKey;
     this.model = options.model;
     this.baseURL = resolveClientBaseURL(options.baseURL);
+    this.authentication = options.authentication;
     this.fetcher = options.fetcher ?? fetch;
   }
 
   async generate(texts: string[]): Promise<number[][]> {
     if (texts.length === 0) return [];
-    if (this.apiKey === undefined) {
+    if (this.authentication === "bearer" && this.apiKey === undefined) {
       throw new HttpError(503, "Document embedding is not configured.");
     }
 
@@ -51,10 +54,7 @@ export class OpenAiEmbeddingClient implements EmbeddingGenerator {
         openAiCompatibleEndpoint(this.baseURL, "embeddings"),
         {
           method: "POST",
-          headers: {
-            authorization: `Bearer ${this.apiKey}`,
-            "content-type": "application/json",
-          },
+          headers: providerRequestHeaders(this.apiKey, this.authentication),
           body: JSON.stringify({
             input: batch,
             model: this.model,

@@ -51,15 +51,6 @@ function validationError(response: Response, issues: { path: PropertyKey[]; mess
   });
 }
 
-function isUniqueViolation(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    error.code === "23505"
-  );
-}
-
 async function createSession(
   client: Pool | PoolClient,
   userId: string,
@@ -110,17 +101,20 @@ export function createAuthRouter(options: AuthRouteOptions): Router {
       const inserted = await client.query<UserRow>(
         `INSERT INTO users (email, password_hash)
          VALUES ($1, $2)
+         ON CONFLICT (lower(email)) DO NOTHING
          RETURNING user_id, email, created_at`,
         [email, passwordHash],
       );
-      user = inserted.rows[0];
+      const insertedUser = inserted.rows[0];
+      if (insertedUser === undefined) {
+        await client.query("ROLLBACK");
+        return response.status(409).json({ error: "An account with that email already exists." });
+      }
+      user = insertedUser;
       await createSession(client, user.user_id, sessionId);
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK");
-      if (isUniqueViolation(error)) {
-        return response.status(409).json({ error: "An account with that email already exists." });
-      }
       return next(error);
     } finally {
       client.release();
