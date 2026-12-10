@@ -61,6 +61,7 @@ services:
       NODE_ENV: production
       PORT: 3000
       HOSTNAME: 0.0.0.0
+      API_INTERNAL_URL: http://api:3001
     ports:
       - "${WEB_PORT:-3000}:3000"
     depends_on:
