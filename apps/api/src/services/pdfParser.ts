@@ -31,6 +31,15 @@ interface LayoutRow {
   y: number;
 }
 
+interface ActiveTable {
+  headerCells: Cell[];
+  headerMarkdown: string;
+  columnCount: number;
+}
+
+export const PDF_NO_EXTRACTABLE_TEXT_MESSAGE =
+  "Document contains no extractable text or is password-protected.";
+
 const ROW_Y_TOLERANCE = 3;
 const COLUMN_ALIGNMENT_TOLERANCE = 24;
 const CELL_GAP_MINIMUM = 18;
@@ -146,23 +155,57 @@ function markdownCell(value: string): string {
   return value.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 }
 
-function renderTable(rows: LayoutRow[]): string[] {
-  const columnCount = Math.max(...rows.map((row) => row.cells.length));
-  const renderRow = (row: LayoutRow) =>
+function renderTableRows(headerCells: Cell[], dataRows: LayoutRow[]): string[] {
+  const columnCount = headerCells.length;
+  const renderCells = (cells: Cell[]) =>
     `| ${Array.from({ length: columnCount }, (_unused, index) =>
-      markdownCell(row.cells[index]?.text ?? ""),
+      markdownCell(cells[index]?.text ?? ""),
     ).join(" | ")} |`;
-  const header = renderRow(rows[0]!);
+  const header = renderCells(headerCells);
   const separator = `| ${Array.from({ length: columnCount }, () => "---").join(" | ")} |`;
-  return [header, separator, ...rows.slice(1).map(renderRow)];
+  return [header, separator, ...dataRows.map((row) => renderCells(row.cells))];
 }
 
-function renderPageRows(rows: LayoutRow[]): {
+function isRepeatedHeader(row: LayoutRow, table: ActiveTable): boolean {
+  return (
+    row.cells.length === table.headerCells.length &&
+    row.cells.every(
+      (cell, index) =>
+        markdownCell(cell.text) === markdownCell(table.headerCells[index]!.text),
+    )
+  );
+}
+
+function isContinuationRow(row: LayoutRow, table: ActiveTable): boolean {
+  return (
+    row.cells.length === table.columnCount &&
+    row.cells.every(
+      (cell, index) =>
+        Math.abs(cell.x - table.headerCells[index]!.x) <= COLUMN_ALIGNMENT_TOLERANCE,
+    )
+  );
+}
+
+function activeTableFromRows(rows: LayoutRow[]): ActiveTable {
+  const headerCells = rows[0]!.cells.map((cell) => ({ ...cell }));
+  return {
+    headerCells,
+    headerMarkdown: renderTableRows(headerCells, [])[0]!,
+    columnCount: headerCells.length,
+  };
+}
+
+function renderPageRows(
+  rows: LayoutRow[],
+  previousPageTable: ActiveTable | null,
+): {
   content: string;
   sectionTitle: string | null;
+  activeTable: ActiveTable | null;
 } {
   const output: string[] = [];
   let sectionTitle: string | null = null;
+  let activeTable: ActiveTable | null = null;
   let index = 0;
   while (index < rows.length) {
     const row = rows[index]!;
@@ -170,14 +213,49 @@ function renderPageRows(rows: LayoutRow[]): {
       let end = index + 1;
       while (end < rows.length && rows[end]!.cells.length >= 2) end += 1;
       const run = rows.slice(index, end);
+
+      const beginsPageContent =
+        index === 0 ||
+        (index === 1 &&
+          rows[0]!.cells.length === 1 &&
+          Math.max(...rows[0]!.cells.map((cell) => cell.height)) >= 14);
+      if (
+        beginsPageContent &&
+        previousPageTable !== null &&
+        run.every((candidate) => isContinuationRow(candidate, previousPageTable))
+      ) {
+        if (isRepeatedHeader(run[0]!, previousPageTable)) {
+          output.push(...renderTableRows(run[0]!.cells, run.slice(1)));
+          activeTable = end === rows.length ? activeTableFromRows(run) : null;
+        } else {
+          output.push(
+            previousPageTable.headerMarkdown,
+            `| ${Array.from(
+              { length: previousPageTable.columnCount },
+              () => "---",
+            ).join(" | ")} |`,
+            ...run.map((candidate) =>
+              `| ${candidate.cells
+                .map((cell) => markdownCell(cell.text))
+                .join(" | ")} |`,
+            ),
+          );
+          activeTable = end === rows.length ? previousPageTable : null;
+        }
+        index = end;
+        continue;
+      }
+
       if (run.length >= 2 && isAlignedTable(run)) {
-        output.push(...renderTable(run));
+        output.push(...renderTableRows(run[0]!.cells, run.slice(1)));
+        activeTable = end === rows.length ? activeTableFromRows(run) : null;
         index = end;
         continue;
       }
     }
 
     const text = rowText(row);
+    activeTable = null;
     const height = Math.max(...row.cells.map((cell) => cell.height));
     if (
       sectionTitle === null &&
@@ -190,10 +268,14 @@ function renderPageRows(rows: LayoutRow[]): {
     output.push(text);
     index += 1;
   }
-  return { content: output.join("\n").trim(), sectionTitle };
+  return { content: output.join("\n").trim(), sectionTitle, activeTable };
 }
 
 export async function parsePdf(data: Buffer): Promise<ParsedPage[]> {
+  if (data.byteLength === 0) {
+    throw new HttpError(422, PDF_NO_EXTRACTABLE_TEXT_MESSAGE);
+  }
+
   try {
     const loadingTask = getDocument({
       data: new Uint8Array(data),
@@ -202,11 +284,13 @@ export async function parsePdf(data: Buffer): Promise<ParsedPage[]> {
     try {
       const document = await loadingTask.promise;
       const pages: ParsedPage[] = [];
+      let activeTable: ActiveTable | null = null;
       for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
         const page = await document.getPage(pageNumber);
         const textContent = await page.getTextContent({ includeMarkedContent: false });
         const rows = groupItemsIntoRows(positionItems(textContent.items));
-        const rendered = renderPageRows(rows);
+        const rendered = renderPageRows(rows, activeTable);
+        activeTable = rendered.activeTable;
         if (rendered.content.length > 0) {
           pages.push({
             pageNumber,
@@ -216,7 +300,7 @@ export async function parsePdf(data: Buffer): Promise<ParsedPage[]> {
         }
       }
       if (pages.length === 0) {
-        throw new HttpError(422, "No readable text was found in the PDF.");
+        throw new HttpError(422, PDF_NO_EXTRACTABLE_TEXT_MESSAGE);
       }
       return pages;
     } finally {
@@ -224,6 +308,17 @@ export async function parsePdf(data: Buffer): Promise<ParsedPage[]> {
     }
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    throw new HttpError(422, "The PDF could not be parsed.");
+    if (isPasswordException(error)) {
+      throw new HttpError(422, PDF_NO_EXTRACTABLE_TEXT_MESSAGE);
+    }
+    throw new HttpError(422, "The PDF is corrupted or could not be parsed.");
   }
+}
+
+function isPasswordException(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  if ("name" in error && error.name === "PasswordException") return true;
+  return "message" in error &&
+    typeof error.message === "string" &&
+    /password/i.test(error.message);
 }

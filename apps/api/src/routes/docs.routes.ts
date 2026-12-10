@@ -8,6 +8,7 @@ import { createAuthMiddleware } from "../middleware/auth.js";
 import { HttpError } from "../errors.js";
 import type { DocumentIngestionService } from "../services/documentIngestion.js";
 import type { SupportedExtension } from "../services/localFileStore.js";
+import { PDF_NO_EXTRACTABLE_TEXT_MESSAGE } from "../services/pdfParser.js";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MIME_TYPES: Record<SupportedExtension, string[]> = {
@@ -107,6 +108,17 @@ export function createDocumentsRouter(options: DocumentRouterOptions): Router {
         return response.status(400).json({ error: "A file field is required." });
       }
 
+      const originalFilename = safeOriginalFilename(file.originalname);
+      const { extension, mimeType } = resolveFileType(originalFilename, file.mimetype);
+      if (file.buffer.byteLength === 0) {
+        throw new HttpError(
+          422,
+          extension === "pdf"
+            ? PDF_NO_EXTRACTABLE_TEXT_MESSAGE
+            : "The uploaded file is empty.",
+        );
+      }
+
       const parsedRequest = UploadDocumentRequestSchema.safeParse(request.body);
       if (!parsedRequest.success) {
         return response.status(400).json({
@@ -118,8 +130,6 @@ export function createDocumentsRouter(options: DocumentRouterOptions): Router {
         });
       }
 
-      const originalFilename = safeOriginalFilename(file.originalname);
-      const { extension, mimeType } = resolveFileType(originalFilename, file.mimetype);
       validateFileSignature(extension, file.buffer);
       const document = await options.documentService.upload({
         userId,

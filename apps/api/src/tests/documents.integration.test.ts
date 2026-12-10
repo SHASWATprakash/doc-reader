@@ -13,7 +13,7 @@ import { createAuthToken } from "../middleware/auth.js";
 import { DocumentIngestionService } from "../services/documentIngestion.js";
 import { LocalFileStore } from "../services/localFileStore.js";
 import type { EmbeddingGenerator } from "../services/embeddings.js";
-import { createTableHeavyPdf } from "./fixtures/tablePdf.js";
+import { createTableHeavyPdf, createTextlessPdf } from "./fixtures/tablePdf.js";
 
 const TEST_DATABASE_URL =
   process.env.TEST_DATABASE_URL ??
@@ -221,6 +221,66 @@ describe("document ingestion and versioning", () => {
       [users[0]!.id, first.id],
     );
     expect(activeCount.rows[0]?.count).toBe("1");
+  });
+
+  it("serializes concurrent uploads of the same title into unique active versions", async () => {
+    const uploads = await Promise.all([
+      postUpload(
+        users[0]!,
+        Buffer.from("First concurrent upload."),
+        "text/plain",
+        "concurrent-a.txt",
+        { title: "Concurrent title" },
+      ),
+      postUpload(
+        users[0]!,
+        Buffer.from("Second concurrent upload."),
+        "text/plain",
+        "concurrent-b.txt",
+        { title: "Concurrent title" },
+      ),
+    ]);
+    expect(uploads.map((response) => response.status)).toEqual([201, 201]);
+    const documents = await Promise.all(
+      uploads.map(async (response) => DocumentSchema.parse(await response.json())),
+    );
+    expect(documents[0]?.id).toBe(documents[1]?.id);
+
+    const versions = await pool.query<{
+      version_number: number;
+      is_active: boolean;
+    }>(
+      `SELECT version_number, is_active
+       FROM document_versions
+       WHERE user_id = $1 AND document_id = $2
+       ORDER BY version_number`,
+      [users[0]!.id, documents[0]!.id],
+    );
+    expect(versions.rows).toEqual([
+      { version_number: 1, is_active: false },
+      { version_number: 2, is_active: true },
+    ]);
+  });
+
+  it("returns 422 for zero-byte and textless PDF uploads", async () => {
+    const emptyFile = await postUpload(
+      users[0]!,
+      Buffer.alloc(0),
+      "application/pdf",
+      "empty.pdf",
+    );
+    expect(emptyFile.status).toBe(422);
+
+    const textlessFile = await postUpload(
+      users[0]!,
+      createTextlessPdf(),
+      "application/pdf",
+      "textless.pdf",
+    );
+    expect(textlessFile.status).toBe(422);
+    expect(await textlessFile.json()).toMatchObject({
+      error: "Document contains no extractable text or is password-protected.",
+    });
   });
 
   it("does not allow another tenant to target or list a user's document", async () => {

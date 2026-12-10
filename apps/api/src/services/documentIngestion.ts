@@ -304,6 +304,17 @@ export class DocumentIngestionService {
         input.title,
         input.request.documentId,
       );
+      const lockedDocument = await client.query(
+        `SELECT 1
+         FROM documents
+         WHERE user_id = $1 AND document_id = $2
+         FOR UPDATE`,
+        [input.userId, document.document_id],
+      );
+      if (lockedDocument.rows.length !== 1) {
+        throw new HttpError(404, "Document not found.");
+      }
+
       const versionNumberResult = await client.query<{ next_version: number }>(
         `SELECT COALESCE(MAX(version_number), 0) + 1 AS next_version
          FROM document_versions

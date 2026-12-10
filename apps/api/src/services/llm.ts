@@ -48,6 +48,10 @@ function escapeXml(value: string): string {
     .replaceAll("'", "&apos;");
 }
 
+function normalizeWhitespace(value: string): string {
+  return value.replace(/\s+/g, " ").trim();
+}
+
 function buildContext(chunks: RetrievedChunk[]): string {
   return chunks
     .map(
@@ -152,7 +156,9 @@ export class GroundedLlm implements GroundedAnswerGenerator {
           chunk.documentTitle === citation.documentTitle &&
           chunk.version === citation.version &&
           chunk.pageNumber === citation.pageNumber &&
-          chunk.content.includes(citation.quote),
+          normalizeWhitespace(chunk.content).includes(
+            normalizeWhitespace(citation.quote),
+          ),
       ),
     );
     if (verifiedCitations.length === 0) return abstention();
